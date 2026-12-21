@@ -130,11 +130,30 @@ async function buscarConcurso(loteriaId, numeroConcurso = null) {
 }
 
 /**
- * "dd/mm/aaaa" (formato da Caixa) → "aaaa-mm-dd" (DATE no Postgres); inválido → null
+ * Data da fonte → "aaaa-mm-dd" (DATE no Postgres); vazio ou inválido → null.
+ * Aceita "dd/mm/aaaa" (Caixa) e "aaaa-mm-dd" com ou sem hora (ResultadosAPI manda
+ * "2026-12-19T00:00:00.000Z"): usa só os 10 primeiros caracteres, sem new Date(),
+ * para o fuso não trocar o dia. Valor preenchido e não reconhecido gera 1 linha de aviso.
  */
-function converterData(dataBR) {
-    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(dataBR || "").trim());
-    return m ? `${m[3]}-${m[2]}-${m[1]}` : null;
+function converterData(valor) {
+    const texto = String(valor ?? "").trim();
+    if (!texto) return null;
+
+    const br = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(texto); // 19/12/2026
+    const iso = /^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/.exec(texto); // 2026-12-19[T...]
+    const partes = br ? [br[3], br[2], br[1]] : iso ? [iso[1], iso[2], iso[3]] : null;
+
+    if (partes && dataExiste(...partes.map(Number))) return partes.join("-");
+
+    console.warn(`⚠️ Data não reconhecida: ${JSON.stringify(valor).slice(0, 60)}`);
+    return null;
+}
+
+// Dia existe no calendário? (31/04 e 30/02 não; 29/02 só em ano bissexto)
+function dataExiste(ano, mes, dia) {
+    const bissexto = (ano % 4 === 0 && ano % 100 !== 0) || ano % 400 === 0;
+    const dias = [31, bissexto ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return mes >= 1 && mes <= 12 && dia >= 1 && dia <= dias[mes - 1];
 }
 
 /**
