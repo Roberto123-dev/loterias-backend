@@ -7,7 +7,8 @@ const TTL_MS = 60 * 60 * 1000;
 const cache = new Map();
 
 function cacheResposta(req, res, next) {
-    const chave = req.baseUrl + req.path;
+    // O Express aceita /Historico e /historico/ como a mesma rota: normaliza para ser 1 chave só
+    const chave = (req.baseUrl + req.path).toLowerCase().replace(/\/+$/, "");
     const item = cache.get(chave);
     if (item && Date.now() - item.em < TTL_MS) {
         return res.json(item.corpo);
