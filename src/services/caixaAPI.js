@@ -5,8 +5,13 @@ class CaixaAPI {
         this.loteria = loteria;
         this.baseURL = `https://servicebus3.caixa.gov.br/portaldeloterias/api/${loteria}`;
 
+        // Limite único da requisição inteira (DNS, conexão e resposta), aplicado em request().
+        // 20s: o Linux reenvia o pedido de conexão em ~1, 3, 7 e 15s; com 15s perdia-se o último.
+        this.timeoutMs = 20000;
+        // Motivo da última busca sem resultado; quem chama é que registra no log
+        this.ultimaFalha = null;
+
         this.client = axios.create({
-            timeout: 15000,
             headers: {
                 Accept: "application/json, text/plain, */*",
                 "User-Agent":
@@ -21,17 +26,23 @@ class CaixaAPI {
     }
 
     async request(url) {
+        this.ultimaFalha = null;
+        const signal = AbortSignal.timeout(this.timeoutMs);
+
         try {
-            const response = await this.client.get(url, {
-                signal: AbortSignal.timeout(15000),
-            });
+            const response = await this.client.get(url, { signal });
             return response.data;
         } catch (error) {
-            console.error(
-                `❌ CaixaAPI (${this.loteria}): ${error.message}${error.code ? ` [${error.code}]` : ""}${error.response ? ` | status ${error.response.status}` : ""}`,
-            );
+            this.ultimaFalha = this.descreverFalha(error, signal);
             return null;
         }
+    }
+
+    // O axios informa o fim do prazo como "canceled [ERR_CANCELED]"; aqui vira texto claro
+    descreverFalha(error, signal) {
+        if (signal.aborted) return `timeout após ${this.timeoutMs / 1000}s`;
+        if (error.response) return `HTTP ${error.response.status}`;
+        return `${error.message || "erro de rede"}${error.code ? ` [${error.code}]` : ""}`;
     }
 
     async buscarUltimo() {

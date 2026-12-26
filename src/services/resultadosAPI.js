@@ -23,8 +23,9 @@ class ResultadosAPI extends CaixaAPI {
         super(loteria);
         this.baseURL = `${RESULTADOS_API_URL}/api/loterias/${loteria}`;
 
+        this.timeoutMs = 10000; // limite único, aplicado no request() herdado do CaixaAPI
+
         this.client = axios.create({
-            timeout: 10000,
             headers: {
                 Accept: "application/json",
                 ...(RESULTADOS_API_TOKEN
@@ -35,24 +36,14 @@ class ResultadosAPI extends CaixaAPI {
         });
     }
 
-    async request(url) {
-        try {
-            const response = await this.client.get(url, {
-                signal: AbortSignal.timeout(10000),
-            });
-            return response.data;
-        } catch (error) {
-            console.error(
-                `❌ ResultadosAPI (${this.loteria}): ${error.message}${error.code ? ` [${error.code}]` : ""}${error.response ? ` | status ${error.response.status}` : ""}`,
-            );
-            return null;
-        }
-    }
-
     // Concurso "aguardando_apuracao" (resultado rápido, sem rateio) conta como
     // ainda não disponível: gravá-lo marcaria acumulou errado e sem premiações.
     formatarDados(dados) {
-        if (!dados || dados.status !== "completo") return null;
+        if (!dados) return null;
+        if (dados.status !== "completo") {
+            this.ultimaFalha = `concurso ${dados.numero} aguardando apuração`;
+            return null;
+        }
         return super.formatarDados(dados);
     }
 
@@ -66,6 +57,7 @@ class ResultadosAPI extends CaixaAPI {
         console.log(
             `⏳ ResultadosAPI (${this.loteria}): concurso ${data.numero} aguardando apuração, usando o anterior`,
         );
+        this.ultimaFalha = `concurso ${data.numero} aguardando apuração`;
         return data.concursoAnterior
             ? await this.buscarConcurso(data.concursoAnterior)
             : null;

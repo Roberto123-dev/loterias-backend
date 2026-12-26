@@ -75,7 +75,9 @@ async function popularTodas() {
       const ultimoData = await api.buscarUltimo();
 
       if (!ultimoData) {
-        console.log(`${colors.red}✗ Erro ao buscar dados${colors.reset}`);
+        console.log(
+          `${colors.red}✗ Erro ao buscar dados: ${api.ultimaFalha}${colors.reset}`
+        );
         continue;
       }
 
@@ -108,6 +110,8 @@ async function popularTodas() {
           }
 
           await pool.query(query, values);
+        } else {
+          console.log(`✗ Concurso ${i}: ${api.ultimaFalha}`);
         }
 
         await new Promise((r) => setTimeout(r, 30));
