@@ -75,24 +75,34 @@ async function buscarUltimoConcurso(tabela) {
     }
 }
 
+const TENTATIVAS_RESULTADOS_API = 2;
+const TENTATIVAS_CAIXA = 3;
+
+// Nome da loteria alinhado em coluna no log
+const rotulo = (loteriaId) => loteriaId.padEnd(14);
+
 /**
- * Buscar um concurso (ou o último, sem número) em uma fonte, com novas tentativas
+ * Buscar um concurso (ou o último, sem número) em uma fonte, com novas tentativas.
+ * Uma linha de log por tentativa, com o tempo gasto.
  */
 async function buscarComTentativas(api, fonte, loteriaId, numeroConcurso, tentativas) {
     for (let tentativa = 1; tentativa <= tentativas; tentativa++) {
+        const inicio = Date.now();
         const data = numeroConcurso
             ? await api.buscarConcurso(numeroConcurso)
             : await api.buscarUltimo();
+        const tempo = `${((Date.now() - inicio) / 1000).toFixed(1).replace(".", ",")}s`;
+        const prefixo = `${rotulo(loteriaId)} ${fonte} ${tentativa}/${tentativas}`;
 
         if (data) {
-            console.log(`   📡 Fonte: ${fonte} (${loteriaId} concurso ${data.numero})`);
+            console.log(`✅ ${prefixo}  concurso ${data.numero} (${tempo})`);
             return data;
         }
 
         console.log(
-            `⚠️ ${fonte}: tentativa ${tentativa}/${tentativas} falhou para ${loteriaId}${
-                numeroConcurso ? ` concurso ${numeroConcurso}` : ""
-            }`,
+            `❌ ${prefixo}  ${numeroConcurso ? `concurso ${numeroConcurso}: ` : ""}${
+                api.ultimaFalha || "resposta vazia"
+            } (${tempo})`,
         );
 
         if (tentativa < tentativas) {
@@ -104,20 +114,25 @@ async function buscarComTentativas(api, fonte, loteriaId, numeroConcurso, tentat
 }
 
 /**
- * Buscar dados de um concurso: resultados-loterias-api primeiro, Caixa direta como reserva
+ * Buscar dados de um concurso: resultados-loterias-api primeiro, Caixa direta como reserva.
+ * `tentativaUnica` (segunda passada): 1 tentativa em cada fonte.
  */
-async function buscarConcurso(loteriaId, numeroConcurso = null) {
+async function buscarConcurso(
+    loteriaId,
+    numeroConcurso = null,
+    { tentativaUnica = false } = {},
+) {
     if (resultadosApiAtiva()) {
         const data = await buscarComTentativas(
             new ResultadosAPI(loteriaId),
             "ResultadosAPI",
             loteriaId,
             numeroConcurso,
-            2,
+            tentativaUnica ? 1 : TENTATIVAS_RESULTADOS_API,
         );
         if (data) return data;
 
-        console.log(`↪️ ${loteriaId}: caindo para a Caixa direta`);
+        console.log(`↪️ ${rotulo(loteriaId)} caindo para a Caixa direta`);
     }
 
     return buscarComTentativas(
@@ -125,7 +140,7 @@ async function buscarConcurso(loteriaId, numeroConcurso = null) {
         "Caixa",
         loteriaId,
         numeroConcurso,
-        3,
+        tentativaUnica ? 1 : TENTATIVAS_CAIXA,
     );
 }
 
@@ -242,10 +257,6 @@ async function inserirConcurso(loteriaId, dados) {
                 ],
             );
 
-            console.log(
-                `🔄 Concurso ${dadosFormatados.concurso} de ${config.nome} atualizado (acumulou + premiacoes + datas)!`,
-            );
-
             return { success: true, updated: true };
         }
 
@@ -348,9 +359,6 @@ async function inserirConcurso(loteriaId, dados) {
             );
         }
 
-        console.log(
-            `✅ Concurso ${dadosFormatados.concurso} de ${config.nome} inserido com sucesso!`,
-        );
         return {
             success: true,
             concurso: dadosFormatados.concurso,
@@ -366,20 +374,17 @@ async function inserirConcurso(loteriaId, dados) {
  * Atualizar uma loteria específica
  * VERSÃO OTIMIZADA: Reutiliza dados do último concurso já buscado
  */
-async function atualizarLoteria(loteriaId) {
+async function atualizarLoteria(loteriaId, opcoes = {}) {
     try {
         const config = LOTERIAS_CONFIG[loteriaId];
-        console.log(`\n🔄 Atualizando ${config.nome}...`);
 
         // 1. Buscar último concurso no banco
         const ultimoBanco = await buscarUltimoConcurso(config.tabela);
-        console.log(`   📊 Último no banco: ${ultimoBanco}`);
 
         // 2. Buscar último concurso da API (sem número = último)
-        const ultimoCaixa = await buscarConcurso(loteriaId);
+        const ultimoCaixa = await buscarConcurso(loteriaId, null, opcoes);
 
         if (!ultimoCaixa) {
-            console.log(`   ❌ Erro ao buscar resultados (todas as fontes)`);
             return {
                 success: false,
                 message: "Erro ao buscar resultados",
@@ -388,15 +393,15 @@ async function atualizarLoteria(loteriaId) {
         }
 
         const numeroUltimoCaixa = ultimoCaixa.numero;
-        console.log(`   🌐 Último disponível: ${numeroUltimoCaixa}`);
 
         // Sempre reprocessar o último concurso
         if (numeroUltimoCaixa <= ultimoBanco) {
-            console.log(
-                `🔄 Revalidando último concurso ${numeroUltimoCaixa}...`,
-            );
-
             const revalidacao = await inserirConcurso(loteriaId, ultimoCaixa);
+            console.log(
+                `   ${rotulo(loteriaId)} ${numeroUltimoCaixa} ${
+                    revalidacao.success ? "revalidado" : "NÃO revalidado (erro ao gravar)"
+                }`,
+            );
 
             return {
                 success: revalidacao.success,
@@ -408,30 +413,26 @@ async function atualizarLoteria(loteriaId) {
 
         // 4. Buscar e inserir TODOS os concursos faltantes
         const novos = [];
+        const faltaram = [];
         const total = numeroUltimoCaixa - ultimoBanco;
 
-        console.log(`   📥 Buscando ${total} concurso(s) faltante(s)...`);
-
         for (let i = ultimoBanco + 1; i <= numeroUltimoCaixa; i++) {
-            console.log(`   📥 Concurso ${i}...`);
-
             // ⭐ OTIMIZAÇÃO: Se for o último, usar dados que já temos!
             // Isso evita fazer requisição desnecessária e problemas com HTTP 500
             const dados =
                 i === numeroUltimoCaixa
                     ? ultimoCaixa // ← USA OS DADOS JÁ BUSCADOS!
-                    : await buscarConcurso(loteriaId, i); // ← SÓ BUSCA SE NÃO FOR O ÚLTIMO
+                    : await buscarConcurso(loteriaId, i, opcoes); // ← SÓ BUSCA SE NÃO FOR O ÚLTIMO
 
             if (dados && dados.numero === i) {
                 const resultado = await inserirConcurso(loteriaId, dados);
                 if (resultado.success) {
                     novos.push(i);
-                    console.log(`   ✅ Concurso ${i} inserido!`);
                 } else {
-                    console.log(`   ⚠️  ${resultado.message}`);
+                    faltaram.push(i);
                 }
             } else {
-                console.log(`   ⚠️  Concurso ${i} não disponível na API`);
+                faltaram.push(i);
             }
 
             // Aguardar 1 segundo entre requisições
@@ -441,13 +442,19 @@ async function atualizarLoteria(loteriaId) {
             }
         }
 
+        // Entrou só uma parte dos faltantes: PARCIAL
+        const parcial = novos.length > 0 && novos.length < total;
+
         console.log(
-            `   ✅ ${config.nome}: ${novos.length} de ${total} concurso(s) inserido(s)!`,
+            `${parcial ? "⚠️" : "  "} ${rotulo(loteriaId)} ${parcial ? "PARCIAL: " : ""}${novos.length} de ${total} novos${
+                novos.length > 0 ? `: ${novos.join(", ")}` : ""
+            }${faltaram.length > 0 ? ` | faltou: ${faltaram.join(", ")}` : ""}`,
         );
 
         // Havia concursos faltantes e nenhum entrou: é falha, não "0 novos"
         return {
             success: novos.length > 0,
+            parcial,
             loteria: config.nome,
             novos: novos.length,
             concursos: novos,
@@ -464,38 +471,42 @@ async function atualizarLoteria(loteriaId) {
 }
 
 /**
- * Atualizar todas as loterias
+ * Atualizar todas as loterias. As que falharem ganham uma segunda passada no fim da fila.
  */
 async function atualizarTodasLoterias() {
-    console.log("🚀 Iniciando atualização de todas as loterias...\n");
-
     const resultados = {};
-    let totalNovos = 0;
     const ids = Object.keys(LOTERIAS_CONFIG);
 
     for (const loteriaId of ids) {
-        const resultado = await atualizarLoteria(loteriaId);
-        resultados[loteriaId] = resultado;
-
-        if (resultado.success && resultado.novos) {
-            totalNovos += resultado.novos;
-        }
+        resultados[loteriaId] = await atualizarLoteria(loteriaId);
 
         // Aguardar 2 segundos entre loterias
         await new Promise((resolve) => setTimeout(resolve, 2000));
     }
 
-    const falhas = ids.filter((id) => !resultados[id]?.success);
-    const todasFalharam = falhas.length === ids.length;
+    const listarFalhas = () => ids.filter((id) => !resultados[id]?.success);
 
-    if (todasFalharam) {
-        console.error(`❌ Todas as ${ids.length} loterias falharam`);
-    } else if (falhas.length > 0) {
-        console.warn(`⚠️ Loterias com falha: ${falhas.join(", ")}`);
+    // Segunda passada: a conexão com a Caixa às vezes só abre 1 a 2 min depois
+    const repetir = listarFalhas();
+    if (repetir.length > 0) {
+        console.log(`🔁 Segunda passada: ${repetir.join(", ")}`);
+
+        for (const [indice, loteriaId] of repetir.entries()) {
+            if (indice > 0) {
+                await new Promise((resolve) => setTimeout(resolve, 2000));
+            }
+            resultados[loteriaId] = await atualizarLoteria(loteriaId, {
+                tentativaUnica: true,
+            });
+        }
     }
 
-    console.log(
-        `\n✅ Atualização concluída! Total de novos concursos: ${totalNovos}`,
+    const falhas = listarFalhas();
+    const parciais = ids.filter((id) => resultados[id]?.parcial);
+    const todasFalharam = falhas.length === ids.length;
+    const totalNovos = ids.reduce(
+        (soma, id) => soma + (resultados[id]?.novos || 0),
+        0,
     );
 
     // 🧹 limpa o cache pra próxima requisição pegar os dados frescos
@@ -504,8 +515,9 @@ async function atualizarTodasLoterias() {
 
     return {
         success: !todasFalharam,
-        parcial: falhas.length > 0 && !todasFalharam,
+        parcial: !todasFalharam && (falhas.length > 0 || parciais.length > 0),
         falhas,
+        parciais,
         timestamp: new Date(),
         totalNovos,
         detalhes: resultados,

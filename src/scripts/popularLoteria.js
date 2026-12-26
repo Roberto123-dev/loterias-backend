@@ -68,7 +68,7 @@ async function popularLoteria(
     const ultimoConcursoData = await api.buscarUltimo();
     if (!ultimoConcursoData) {
       console.error(
-        `${colors.red}Erro ao buscar último concurso${colors.reset}`
+        `${colors.red}Erro ao buscar último concurso: ${api.ultimaFalha}${colors.reset}`
       );
       process.exit(1);
     }
@@ -137,6 +137,7 @@ async function popularLoteria(
         }
       } else {
         erros++;
+        console.error(`\n✗ Concurso ${i}: ${api.ultimaFalha}`);
       }
 
       // Delay para não sobrecarregar a API
