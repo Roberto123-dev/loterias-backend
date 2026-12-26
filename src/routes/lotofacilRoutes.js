@@ -9,6 +9,7 @@ const { cacheResposta } = require("../middlewares/cacheResposta");
 router.get("/", lotofacilController.listarTodos);
 router.get("/ultimo", lotofacilController.buscarUltimo);
 router.get("/estatisticas", cacheResposta, lotofacilController.estatisticas);
+router.get("/historico", cacheResposta, lotofacilController.historico); // antes de /:concurso
 
 router.get(
     "/:concurso",

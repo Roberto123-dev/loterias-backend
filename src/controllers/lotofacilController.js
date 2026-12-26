@@ -23,6 +23,25 @@ class LotofacilController {
         }
     }
 
+    // Histórico completo, só concurso e dezenas, do 1º ao último: data = [[concurso, [dezenas]], ...]
+    // Exceção ao teto do ?limit= (utils/paginacao.js): duas colunas, sem parâmetros e com cache.
+    async historico(req, res, next) {
+        try {
+            const { rows } = await pool.query({
+                text: "SELECT concurso, dezenas FROM lotofacil ORDER BY concurso ASC",
+                rowMode: "array", // cada linha já vem como [concurso, dezenas]
+            });
+            res.json({
+                success: true,
+                total: rows.length,
+                ultimo: rows.length > 0 ? rows[rows.length - 1][0] : null,
+                data: rows,
+            });
+        } catch (error) {
+            next(error);
+        }
+    }
+
     async buscarPorConcurso(req, res, next) {
         try {
             const { concurso } = req.params;
